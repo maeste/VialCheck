@@ -126,6 +126,15 @@ jobs:
           cat "$OUT" | tee -a "$EV/probe.txt"
           exit $rc
 
+      - name: Compare Wasmtime and Endive
+        run: |
+          set -euo pipefail
+          if ! command -v sha256sum >/dev/null 2>&1; then
+            sha256sum() { shasum -a 256 "$@"; }
+            export -f sha256sum
+          fi
+          bash experiments/e6/verify-runtimes.sh "$RUNNER_TEMP/vialcheck-e6/evidence/runtime-smoke" "$JARS"
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
