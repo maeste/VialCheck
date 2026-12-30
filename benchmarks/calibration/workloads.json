@@ -1,0 +1,1 @@
+{"version":1,"cache_state":"fresh checker process; OS cache uncontrolled","workloads":[{"name":"reference_kernel","kind":"proof","command":"lean benchmarks/calibration/Workloads.lean","repetitions":5},{"name":"end_to_end","status":"unavailable","reason":"end-to-end verification is under development"}]}
