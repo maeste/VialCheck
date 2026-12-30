@@ -78,6 +78,9 @@ jobs:
           echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
           echo "lean binary: $BIN" | tee "$EV/lean_setup.txt"
 
+      - name: Provision pinned runtimes
+        run: bash experiments/e6/ci-provision-runtimes.sh
+
       - name: Check toolchain tools
         run: |
           set -uo pipefail

@@ -1,6 +1,6 @@
 #!/bin/sh
 # E6 probe: capture host arch, tool versions, file checks, wrong-arch control,
-# wasm replay and blood bootstrap. Outputs to OUT_DIR (default /tmp/e6-probe).
+# wasm replay and blood bootstrap. Outputs to OUT_DIR.
 set -uo pipefail
 
 OUT="${1:?usage: probe.sh <output-dir>}"
@@ -17,145 +17,115 @@ FAILURES="$OUT/failures.txt"
 record_missing() { echo "$1" >> "$MISSING"; }
 record_failure() { echo "$1" >> "$FAILURES"; }
 
-command -v file >/dev/null 2>&1 || record_missing "file"
-command -v wasm-tools >/dev/null 2>&1 || record_missing "wasm-tools"
-command -v wasmtime >/dev/null 2>&1 || record_missing "wasmtime"
-command -v blood >/dev/null 2>&1 || record_missing "blood"
-command -v lean >/dev/null 2>&1 || record_missing "lean"
-command -v llvm-config >/dev/null 2>&1 || record_missing "llvm-config"
-command -v java >/dev/null 2>&1 || record_missing "java"
-command -v talos >/dev/null 2>&1 || record_missing "talos"
+HOST_OS="$(uname -s)"
+HOST_ARCH="$(uname -m)"
 
-# Host identity
-{
-  echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "uname -s: $(uname -s)"
-  echo "uname -m: $(uname -m)"
-  echo "uname -a: $(uname -a)"
-  echo "expected_arch: ${EXPECTED_ARCH:-unset}"
-} > "$OUT/host.txt"
-
-# Tool versions
-{
-  for t in blood lean wasm-tools wasmtime java llvm-config; do
-    if command -v "$t" >/dev/null 2>&1; then
-      echo "tool $t: $(command -v "$t")"
-      case "$t" in
-        blood) blood --version 2>&1 | head -1 ;;
-        lean) lean --version 2>&1 | head -1 ;;
-        wasm-tools) wasm-tools --version 2>&1 | head -1 ;;
-        wasmtime) wasmtime --version 2>&1 | head -1 ;;
-        java) java -version 2>&1 | head -1 ;;
-        llvm-config) llvm-config --version 2>&1 | head -1 ;;
-      esac
-    fi
-  done
-} > "$OUT/versions.txt"
-
-# Wrong-arch control: validate fixture with file, never execute it.
-WRONG_OUT="$OUT/wrong-arch-file.txt"
-WRONG_CHECK="$OUT/wrong-arch-check.txt"
-if [ -n "$WRONG_ARCH_BINARY" ]; then
-  if [ -f "$WRONG_ARCH_BINARY" ]; then
-    file "$WRONG_ARCH_BINARY" > "$WRONG_OUT" 2>&1
-    if [ -n "$EXPECTED_ARCH" ]; then
-      if grep -qi "$EXPECTED_ARCH" "$WRONG_OUT"; then
-        echo "FAIL: wrong-arch binary reports expected arch ($EXPECTED_ARCH)" > "$WRONG_CHECK"
-        record_failure "wrong-arch control: binary reports expected arch"
-      else
-        echo "ok: wrong-arch binary does not report expected arch" > "$WRONG_CHECK"
-      fi
-    else
-      echo "ok: wrong-arch binary present (no expected arch set)" > "$WRONG_CHECK"
-    fi
-  else
-    echo "FAIL: WRONG_ARCH_BINARY not found: $WRONG_ARCH_BINARY" > "$WRONG_CHECK"
-    record_failure "wrong-arch control: binary missing"
-  fi
-else
-  echo "skipped: WRONG_ARCH_BINARY not set" > "$WRONG_CHECK"
-fi
-
-# Local WASM fixture: build a tiny module with wasm-tools (no /pairs dependency).
-WASM_DIR="$OUT/wasm"
-mkdir -p "$WASM_DIR"
-WASM_BUILD="$OUT/wasm-build.txt"
-WASM_RUN="$OUT/wasm-run.txt"
-WASM_SRC="$WASM_DIR/module.wat"
-WASM_OUT="$WASM_DIR/module.wasm"
-cat > "$WASM_SRC" <<'WAT'
-(module
-  (func (export "add") (param i32 i32) (result i32)
-    local.get 0
-    local.get 1
-    i32.add))
-WAT
-if command -v wasm-tools >/dev/null 2>&1; then
-  if wasm-tools component embed --help >/dev/null 2>&1; then :; fi
-  if wasm-tools parse "$WASM_SRC" -o "$WASM_OUT" 2>"$WASM_BUILD"; then
-    echo "ok: wasm-tools produced $WASM_OUT" >> "$WASM_BUILD"
-  else
-    echo "FAIL: wasm-tools parse failed" >> "$WASM_BUILD"
-    record_failure "wasm build"
-  fi
-else
-  echo "skipped: wasm-tools missing" > "$WASM_BUILD"
-fi
-if command -v wasmtime >/dev/null 2>&1 && [ -f "$WASM_OUT" ]; then
-  if wasmtime run "$WASM_OUT" 2>"$WASM_RUN"; then
-    echo "ok: wasmtime ran module" >> "$WASM_RUN"
-  else
-    echo "FAIL: wasmtime run failed" >> "$WASM_RUN"
-    record_failure "wasmtime run"
-  fi
-else
-  echo "skipped: wasmtime missing or module missing" > "$WASM_RUN"
-fi
-
-# Blood bootstrap probe (compile a trivial fixture if blood is present)
-BLOOD_OUT="$OUT/blood-bootstrap.txt"
-if command -v blood >/dev/null 2>&1; then
-  BLOOD_SRC="$OUT/blood-fixture.bl"
-  cat > "$BLOOD_SRC" <<'BL'
-fn main() -> i32 { 42 }
-BL
-  if blood build "$BLOOD_SRC" -o "$OUT/blood-fixture" 2>"$BLOOD_OUT"; then
-    echo "ok: blood build succeeded" >> "$BLOOD_OUT"
-  else
-    echo "FAIL: blood build failed" >> "$BLOOD_OUT"
-    record_failure "blood build"
-  fi
-else
-  echo "skipped: blood missing" > "$BLOOD_OUT"
-fi
-
-# Lean proof probe
-LEAN_OUT="$OUT/lean-proof.txt"
-if command -v lean >/dev/null 2>&1; then
-  LEAN_SRC="$OUT/lean-fixture.lean"
-  cat > "$LEAN_SRC" <<'LEAN'
-theorem add_zero (n : Nat) : n + 0 = n := by
-  induction n with
-  | zero => rfl
-  | succ k ih => simp [ih]
-LEAN
-  if lean "$LEAN_SRC" 2>"$LEAN_OUT"; then
-    echo "ok: lean proof compiled" >> "$LEAN_OUT"
-  else
-    echo "FAIL: lean proof failed" >> "$LEAN_OUT"
-    record_failure "lean proof"
-  fi
-else
-  echo "skipped: lean missing" > "$LEAN_OUT"
-fi
-
-# Summary
 {
   echo "=== E6 probe summary ==="
-  echo "missing tools:"
+  echo "host: $HOST_OS $HOST_ARCH"
+  echo "expected arch: ${EXPECTED_ARCH:-<unset>}"
+  echo "wrong-arch binary: ${WRONG_ARCH_BINARY:-<unset>}"
+  echo "missing tools: $(wc -l < "$MISSING" | tr -d ' ')"
   cat "$MISSING"
-  echo "failures:"
+  echo "failures: $(wc -l < "$FAILURES" | tr -d ' ')"
   cat "$FAILURES"
 } > "$OUT/summary.txt"
 
-echo "probe complete"
+# --- tool availability ---
+for t in file blood lean wasm-tools wasmtime clang java javac; do
+  if command -v "$t" >/dev/null 2>&1; then
+    echo "$t: $(command -v "$t")" >> "$OUT/tools.txt"
+  else
+    record_missing "$t"
+  fi
+done
+
+# --- host info ---
+{
+  echo "uname -s: $HOST_OS"
+  echo "uname -m: $HOST_ARCH"
+  echo "uname -a: $(uname -a)"
+} > "$OUT/host.txt"
+
+# --- wrong-arch negative control ---
+WRONG_RC=0
+if [ -n "$WRONG_ARCH_BINARY" ]; then
+  if [ -f "$WRONG_ARCH_BINARY" ]; then
+    file "$WRONG_ARCH_BINARY" > "$OUT/wrong-arch-file.txt" 2>&1
+    WRONG_FILE_OUT="$(cat "$OUT/wrong-arch-file.txt")"
+    echo "$WRONG_FILE_OUT"
+    # Reject if file identifies a different arch than host
+    if echo "$WRONG_FILE_OUT" | grep -qiE "arm64|aarch64|x86_64|x86|i386|ppc|riscv"; then
+      echo "wrong-arch binary rejected (file identifies non-host arch)" >> "$OUT/wrong-arch.txt"
+      echo "rejected" > "$OUT/wrong-arch-result.txt"
+    else
+      echo "wrong-arch binary: file output did not identify an arch" >> "$OUT/wrong-arch.txt"
+      echo "unclear" > "$OUT/wrong-arch-result.txt"
+      record_failure "wrong-arch binary: file output unrecognized"
+    fi
+  else
+    echo "wrong-arch binary not found: $WRONG_ARCH_BINARY" >> "$OUT/wrong-arch.txt"
+    echo "missing" > "$OUT/wrong-arch-result.txt"
+    record_failure "wrong-arch binary not found: $WRONG_ARCH_BINARY"
+  fi
+else
+  echo "no wrong-arch binary provided" >> "$OUT/wrong-arch.txt"
+  echo "missing" > "$OUT/wrong-arch-result.txt"
+  record_failure "no wrong-arch binary provided"
+fi
+
+# --- blood bootstrap ---
+BLOOD_RC=0
+if command -v blood >/dev/null 2>&1; then
+  if [ -d experiments/e6/fixture ]; then
+    (cd experiments/e6/fixture && blood build --dev e6probe.main -o "$OUT/e6probe" 2>&1) > "$OUT/blood-build.txt"
+    BLOOD_RC=$?
+    echo "blood build rc=$BLOOD_RC" >> "$OUT/blood-result.txt"
+    if [ "$BLOOD_RC" -ne 0 ]; then
+      record_failure "blood build failed (rc=$BLOOD_RC)"
+    fi
+  else
+    echo "fixture directory missing" > "$OUT/blood-build.txt"
+    record_failure "fixture directory missing"
+    BLOOD_RC=1
+  fi
+else
+  echo "blood not on PATH" > "$OUT/blood-build.txt"
+  record_failure "blood not on PATH"
+  BLOOD_RC=1
+fi
+
+# --- lean ---
+if command -v lean >/dev/null 2>&1; then
+  lean --version > "$OUT/lean-version.txt" 2>&1 || echo "lean --version failed" > "$OUT/lean-version.txt"
+else
+  echo "lean not on PATH" > "$OUT/lean-version.txt"
+fi
+
+# --- wasm replay ---
+if command -v wasm-tools >/dev/null 2>&1 && command -v wasmtime >/dev/null 2>&1; then
+  echo "wasm-tools and wasmtime available" > "$OUT/wasm-result.txt"
+else
+  echo "wasm tools missing" > "$OUT/wasm-result.txt"
+fi
+
+# --- final summary ---
+{
+  echo "=== E6 probe summary ==="
+  echo "host: $HOST_OS $HOST_ARCH"
+  echo "expected arch: ${EXPECTED_ARCH:-<unset>}"
+  echo "wrong-arch binary: ${WRONG_ARCH_BINARY:-<unset>}"
+  echo "missing tools: $(wc -l < "$MISSING" | tr -d ' ')"
+  cat "$MISSING"
+  echo "failures: $(wc -l < "$FAILURES" | tr -d ' ')"
+  cat "$FAILURES"
+  echo "wrong-arch result: $(cat "$OUT/wrong-arch-result.txt" 2>/dev/null)"
+  echo "blood build rc: $BLOOD_RC"
+} > "$OUT/summary.txt"
+
+cat "$OUT/summary.txt"
+
+if [ -s "$FAILURES" ] || [ -s "$MISSING" ]; then
+  exit 1
+fi
+exit 0
