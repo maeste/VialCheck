@@ -18,15 +18,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             expected_arch: arm64
             blood_asset: blood-0.0.26-macos-arm64.tar.gz
-            blood_wrong_asset: blood-0.0.26-linux-x86_64.tar.gz
+            wrong_asset: blood-0.0.26-linux-x86_64.tar.gz
             lean_asset: lean-4.36.0-darwin_aarch64.tar.zst
           - os: ubuntu-24.04
             expected_arch: x86_64
             blood_asset: blood-0.0.26-linux-x86_64.tar.gz
-            blood_wrong_asset: blood-0.0.26-macos-arm64.tar.gz
+            wrong_asset: blood-0.0.26-macos-arm64.tar.gz
             lean_asset: lean-4.36.0-linux.tar.zst
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -38,7 +38,6 @@ jobs:
 
       - name: Assert architecture
         run: |
-          set -euo pipefail
           arch="$(uname -m)"
           echo "uname -m: $arch"
           if [ "$arch" != "${{ matrix.expected_arch }}" ]; then
@@ -46,71 +45,67 @@ jobs:
             exit 1
           fi
 
-      - name: Install Blood v0.0.26
-        env:
-          ASSET: ${{ matrix.blood_asset }}
+      - name: Setup Blood v0.0.26
         run: |
           set -euo pipefail
-          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
-          mkdir -p "$EV" "$RUNNER_TEMP/vialcheck-e6/blood"
-          cd "$RUNNER_TEMP/vialcheck-e6/blood"
-          curl -fsSL -o "$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$ASSET"
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          mkdir -p "$EV"
+          BLOOD_DIR="${{ runner.temp }}/vialcheck-e6/blood"
+          mkdir -p "$BLOOD_DIR"
+          cd "$BLOOD_DIR"
+          curl -fsSL -o "${{ matrix.blood_asset }}" "https://github.com/anomalyco/blood/releases/download/v0.0.26/${{ matrix.blood_asset }}"
           curl -fsSL -o SHA256SUMS.txt "https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt"
-          grep " $ASSET\$" SHA256SUMS.txt | shasum -a 256 -c -
-          tar -xzf "$ASSET"
-          BIN="$(find . -type f -name blood | head -1)"
-          if [ -z "$BIN" ]; then echo "blood binary not found"; exit 1; fi
-          BIN_DIR="$(cd "$(dirname "$BIN")" && pwd)"
-          echo "$BIN_DIR" >> "$GITHUB_PATH"
-          echo "blood binary: $BIN_DIR/$(basename "$BIN")" | tee "$EV/blood-install.txt"
+          grep "${{ matrix.blood_asset }}" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "${{ matrix.blood_asset }}"
+          BIN="$(find "$BLOOD_DIR" -type f -name blood | head -n 1)"
+          if [ -z "$BIN" ]; then echo "::error::blood binary not found"; exit 1; fi
+          chmod +x "$BIN"
+          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+          echo "blood binary: $BIN" | tee "$EV/blood_setup.txt"
 
-      - name: Install Lean v4.36.0
-        env:
-          ASSET: ${{ matrix.lean_asset }}
+      - name: Setup Lean v4.36.0
         run: |
           set -euo pipefail
-          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
-          mkdir -p "$RUNNER_TEMP/vialcheck-e6/lean"
-          cd "$RUNNER_TEMP/vialcheck-e6/lean"
-          curl -fsSL -o "$ASSET" "https://github.com/leanprover/lean4/releases/download/v4.36.0/$ASSET"
-          tar --zstd -xf "$ASSET" 2>/dev/null || tar -xf "$ASSET"
-          BIN="$(find . -type f -name lean | head -1)"
-          if [ -z "$BIN" ]; then echo "lean binary not found"; exit 1; fi
-          BIN_DIR="$(cd "$(dirname "$BIN")" && pwd)"
-          echo "$BIN_DIR" >> "$GITHUB_PATH"
-          echo "lean binary: $BIN_DIR/$(basename "$BIN")" | tee "$EV/lean-install.txt"
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          LEAN_DIR="${{ runner.temp }}/vialcheck-e6/lean"
+          mkdir -p "$LEAN_DIR"
+          cd "$LEAN_DIR"
+          curl -fsSL -o "${{ matrix.lean_asset }}" "https://github.com/leanprover/lean4/releases/download/v4.36.0/${{ matrix.lean_asset }}"
+          tar --zstd -xf "${{ matrix.lean_asset }}" 2>/dev/null || tar -xf "${{ matrix.lean_asset }}"
+          BIN="$(find "$LEAN_DIR" -type f -name lean | head -n 1)"
+          if [ -z "$BIN" ]; then echo "::error::lean binary not found"; exit 1; fi
+          chmod +x "$BIN"
+          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+          echo "lean binary: $BIN" | tee "$EV/lean_setup.txt"
 
-      - name: Download wrong-architecture Blood control
-        env:
-          ASSET: ${{ matrix.blood_wrong_asset }}
-        run: |
-          set -euo pipefail
-          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
-          mkdir -p "$RUNNER_TEMP/vialcheck-e6/blood-wrong"
-          cd "$RUNNER_TEMP/vialcheck-e6/blood-wrong"
-          curl -fsSL -o "$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$ASSET"
-          tar -xzf "$ASSET"
-          BIN="$(find . -type f -name blood | head -1)"
-          if [ -z "$BIN" ]; then echo "wrong-arch blood binary not found"; exit 1; fi
-          echo "$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" > "$EV/wrong_arch_path.txt"
-          cat "$EV/wrong_arch_path.txt"
-
-      - name: Check tools
+      - name: Check toolchain tools
         run: |
           set -uo pipefail
-          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
-          mkdir -p "$EV"
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
           {
-            echo "== tool availability =="
-            for t in llvm-config wasmtime java javac; do
-              if command -v "$t" >/dev/null 2>&1; then
-                echo "$t: $(command -v "$t")"
-                "$t" --version 2>&1 | head -1 || true
-              else
-                echo "$t: UNAVAILABLE (not on PATH)"
-              fi
-            done
+            echo "== LLVM =="
+            if command -v llvm-config >/dev/null 2>&1; then llvm-config --version; else echo "UNAVAILABLE: llvm-config not on PATH"; fi
+            echo "== Wasmtime =="
+            if command -v wasmtime >/dev/null 2>&1; then wasmtime --version; else echo "UNAVAILABLE: wasmtime not on PATH"; fi
+            echo "== Java =="
+            if command -v java >/dev/null 2>&1; then java -version 2>&1; else echo "UNAVAILABLE: java not on PATH"; fi
+            echo "== Endive =="
+            if [ -n "${JARS:-}" ]; then echo "JARS=$JARS"; ls "$JARS" 2>&1 | head -20; else echo "UNAVAILABLE: JARS env not set"; fi
           } | tee "$EV/tools.txt"
+
+      - name: Download wrong-architecture Blood control
+        run: |
+          set -euo pipefail
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          WRONG_DIR="${{ runner.temp }}/vialcheck-e6/blood-wrong"
+          mkdir -p "$WRONG_DIR"
+          cd "$WRONG_DIR"
+          curl -fsSL -o "${{ matrix.wrong_asset }}" "https://github.com/anomalyco/blood/releases/download/v0.0.26/${{ matrix.wrong_asset }}"
+          tar -xzf "${{ matrix.wrong_asset }}"
+          BIN="$(find "$WRONG_DIR" -type f -name blood | head -n 1)"
+          if [ -z "$BIN" ]; then echo "::error::wrong-arch blood binary not found"; exit 1; fi
+          chmod +x "$BIN"
+          echo "wrong-arch blood: $BIN" | tee "$EV/wrong_arch_setup.txt"
 
       - name: Run probe
         env:
@@ -118,12 +113,10 @@ jobs:
           WRONG_ARCH_BINARY: ${{ runner.temp }}/vialcheck-e6/blood-wrong/blood
         run: |
           set -uo pipefail
-          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
-          mkdir -p "$EV"
-          WRONG="$(cat "$EV/wrong_arch_path.txt")"
-          export WRONG_ARCH_BINARY="$WRONG"
-          echo "WRONG_ARCH_BINARY=$WRONG_ARCH_BINARY" | tee "$EV/wrong_arch_env.txt"
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
           OUT="$EV/probe-output.txt"
+          export WRONG_ARCH_BINARY="$WRONG_ARCH_BINARY"
+          echo "WRONG_ARCH_BINARY=$WRONG_ARCH_BINARY" | tee "$EV/wrong_arch_env.txt"
           (cd "$GITHUB_WORKSPACE" && bash experiments/e6/probe.sh "$EV/probe") > "$OUT" 2>&1
           rc=$?
           echo "probe exit code: $rc" | tee -a "$EV/probe.txt"
