@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: xcode-27
             expected_arch: arm64
             blood_asset: blood-0.0.26-macos-arm64.tar.gz
             wrong_asset: blood-0.0.26-linux-x86_64.tar.gz
