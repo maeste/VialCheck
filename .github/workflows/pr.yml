@@ -2,6 +2,8 @@ name: PR
 
 on:
   pull_request:
+  push:
+    branches: [ci/issue-8-native-pr-checks-r4-macos26]
 
 permissions:
   contents: read
@@ -15,7 +17,7 @@ jobs:
           - os: ubuntu-24.04
             expected_arch: x86_64
             blood_asset: blood-0.0.26-linux-x86_64.tar.gz
-          - os: xcode-27
+          - os: macos-26
             expected_arch: arm64
             blood_asset: blood-0.0.26-macos-arm64.tar.gz
     runs-on: ${{ matrix.os }}
