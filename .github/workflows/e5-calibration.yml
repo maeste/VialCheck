@@ -42,16 +42,18 @@ jobs:
           echo "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  $archive" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/lean"
           tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean"
-          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+          lean_bin="$(find "$RUNNER_TEMP/lean" -type f -path '*/bin/lean' -print -quit)"
+          test -x "$lean_bin"
+          dirname "$lean_bin" >> "$GITHUB_PATH"
 
       - name: Record Lean version and file hashes
         shell: bash
         run: |
           set -euo pipefail
           {
-            echo "lean_version=$(lean --version)"
-            echo "Workloads.lean_sha256=$(sha256sum Workloads.lean | cut -d' ' -f1)"
-            echo "workload_json_sha256=$(sha256sum benchmarks/calibration/workload.json | cut -d' ' -f1)"
+            lean --version
+            sha256sum benchmarks/calibration/Workloads.lean
+            sha256sum benchmarks/calibration/workloads.json
           } >> "$RUNNER_TEMP/e5-evidence/runner-description.txt"
 
       - name: Run calibration benchmark
@@ -65,19 +67,75 @@ jobs:
         run: |
           set -euo pipefail
           python3 - "$RUNNER_TEMP/e5-evidence/results.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1], 'r', encoding='utf-8') as f:
+          import json, math, sys
+
+          path = sys.argv[1]
+          with open(path, "r", encoding="utf-8") as f:
               data = json.load(f)
-          if data.get('reference_kernel', {}).get('status') != 'ok':
-              raise SystemExit('reference_kernel status is not ok')
-          samples = data.get('samples') or data.get('samples_count') or []
-          if isinstance(samples, dict):
-              samples = list(samples.values())
-          if len(samples) < 5:
-              raise SystemExit('five samples absent')
+
+          results = data.get("results")
+          if not isinstance(results, list):
+              print("FAIL: results is not a list", file=sys.stderr)
+              sys.exit(1)
+
+          refs = [r for r in results if isinstance(r, dict) and r.get("name") == "reference_kernel"]
+          if len(refs) != 1:
+              print(f"FAIL: reference_kernel entries found: {len(refs)}", file=sys.stderr)
+              sys.exit(1)
+          ref = refs[0]
+
+          if ref.get("status") != "ok":
+              print(f"FAIL: reference_kernel status is {ref.get('status')!r}, expected 'ok'", file=sys.stderr)
+              sys.exit(1)
+
+          if ref.get("n") != 5:
+              print(f"FAIL: reference_kernel n is {ref.get('n')!r}, expected 5", file=sys.stderr)
+              sys.exit(1)
+
+          samples = ref.get("samples_seconds")
+          if not isinstance(samples, list) or len(samples) != 5:
+              print("FAIL: reference_kernel samples_seconds must be a list of 5", file=sys.stderr)
+              sys.exit(1)
+
+          for s in samples:
+              if not isinstance(s, (int, float)) or isinstance(s, bool) or not math.isfinite(s) or s < 0:
+                  print(f"FAIL: invalid sample {s!r}", file=sys.stderr)
+                  sys.exit(1)
+
+          p95 = ref.get("p95_seconds")
+          if not isinstance(p95, (int, float)) or isinstance(p95, bool) or not math.isfinite(p95):
+              print("FAIL: reference_kernel p95_seconds missing or not finite", file=sys.stderr)
+              sys.exit(1)
+
+          expected_p95 = max(samples)
+          if abs(p95 - expected_p95) > 1e-12:
+              print(f"FAIL: p95 {p95!r} != max(samples) {expected_p95!r}", file=sys.stderr)
+              sys.exit(1)
+
+          e2e = [r for r in results if isinstance(r, dict) and r.get("name") == "end_to_end"]
+          if len(e2e) != 1:
+              print(f"FAIL: end_to_end entries found: {len(e2e)}", file=sys.stderr)
+              sys.exit(1)
+          e2e = e2e[0]
+
+          if e2e.get("status") != "unavailable":
+              print(f"FAIL: end_to_end status is {e2e.get('status')!r}, expected 'unavailable'", file=sys.stderr)
+              sys.exit(1)
+
+          if e2e.get("samples_seconds") != []:
+              print("FAIL: end_to_end samples_seconds must be empty", file=sys.stderr)
+              sys.exit(1)
+
+          if e2e.get("p95_seconds") is not None:
+              print("FAIL: end_to_end p95_seconds must be null", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"reference_kernel: status={ref.get('status')} n={ref.get('n')} p95={p95}")
+          print(f"end_to_end: status={e2e.get('status')} samples={e2e.get('samples_seconds')} p95={e2e.get('p95_seconds')}")
           PY
 
       - name: Upload evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e5-calibration-evidence
