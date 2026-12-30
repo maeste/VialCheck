@@ -2,6 +2,21 @@
 set -euo pipefail
 OUT="$1"
 JARS="$2"
+
+RUNTIME_JAR="$JARS/runtime-1.3.1.jar"
+WASM_JAR="$JARS/wasm-1.3.1.jar"
+
+missing=0
+for jar in "$RUNTIME_JAR" "$WASM_JAR"; do
+  if [ ! -f "$jar" ]; then
+    echo "missing required JAR: $(basename "$jar")" >&2
+    missing=1
+  fi
+done
+if [ "$missing" -ne 0 ]; then
+  exit 1
+fi
+
 mkdir -p "$OUT"
 WAT="$OUT/smoke.wat"
 WASM="$OUT/smoke.wasm"
@@ -30,7 +45,15 @@ public class SmokeCheck {
   }
 }
 EOF
-JAVA_OUT="$(java -cp "$JARS/runtime-1.3.1.jar:$JARS/wasm-1.3.1.jar" "$JAVA_SRC" "$WASM")"
+JAVA_OUT="$(java -cp "$RUNTIME_JAR:$WASM_JAR" "$JAVA_SRC" "$WASM")"
 printf '%s\n' "$JAVA_OUT" | tee "$OUT/endive.stdout"
 [ "$JAVA_OUT" = "7" ]
-sha256sum "$WASM" | tee "$OUT/module.sha256"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum "$WASM" | tee "$OUT/module.sha256"
+elif command -v shasum >/dev/null 2>&1; then
+  shasum -a 256 "$WASM" | tee "$OUT/module.sha256"
+else
+  echo "no sha256 tool available (sha256sum or shasum)" >&2
+  exit 1
+fi

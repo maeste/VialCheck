@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # E6 probe: capture host arch, tool versions, file checks, wrong-arch control,
 # wasm replay and blood bootstrap. Outputs to OUT_DIR.
 set -uo pipefail
@@ -20,16 +20,14 @@ record_failure() { echo "$1" >> "$FAILURES"; }
 HOST_OS="$(uname -s)"
 HOST_ARCH="$(uname -m)"
 
-{
-  echo "=== E6 probe summary ==="
-  echo "host: $HOST_OS $HOST_ARCH"
-  echo "expected arch: ${EXPECTED_ARCH:-<unset>}"
-  echo "wrong-arch binary: ${WRONG_ARCH_BINARY:-<unset>}"
-  echo "missing tools: $(wc -l < "$MISSING" | tr -d ' ')"
-  cat "$MISSING"
-  echo "failures: $(wc -l < "$FAILURES" | tr -d ' ')"
-  cat "$FAILURES"
-} > "$OUT/summary.txt"
+# --- expected arch gate (before expensive compilation) ---
+if [ -n "$EXPECTED_ARCH" ] && [ "$EXPECTED_ARCH" != "$HOST_ARCH" ]; then
+  echo "FAIL: EXPECTED_ARCH='$EXPECTED_ARCH' does not match host arch '$HOST_ARCH' (uname -m). Refusing to run." >&2
+  echo "expected arch: $EXPECTED_ARCH" > "$OUT/arch-gate.txt"
+  echo "actual host arch: $HOST_ARCH" >> "$OUT/arch-gate.txt"
+  echo "actual host os: $HOST_OS" >> "$OUT/arch-gate.txt"
+  exit 2
+fi
 
 # --- tool availability ---
 for t in file blood lean wasm-tools wasmtime clang java javac; do
@@ -49,19 +47,45 @@ done
 
 # --- wrong-arch negative control ---
 WRONG_RC=0
+classify_file() {
+  # $1 = file -b output; echoes "match", "mismatch", or "unrecognized"
+  local out="$1"
+  local os_ok=0 arch_ok=0
+  if [ "$HOST_OS" = "Linux" ]; then
+    echo "$out" | grep -qiE '^ELF' && os_ok=1
+  elif [ "$HOST_OS" = "Darwin" ]; then
+    echo "$out" | grep -qiE '^Mach-O' && os_ok=1
+  fi
+  if [ "$HOST_ARCH" = "x86_64" ] || [ "$HOST_ARCH" = "amd64" ]; then
+    echo "$out" | grep -qiE 'x86-64|x86_64|AMD64' && arch_ok=1
+  elif [ "$HOST_ARCH" = "arm64" ] || [ "$HOST_ARCH" = "aarch64" ]; then
+    echo "$out" | grep -qiE 'arm64|aarch64' && arch_ok=1
+  fi
+  if [ "$os_ok" -eq 1 ] && [ "$arch_ok" -eq 1 ]; then
+    echo "match"
+  elif echo "$out" | grep -qiE 'ELF|Mach-O|PE32|executable|binary'; then
+    echo "mismatch"
+  else
+    echo "unrecognized"
+  fi
+}
+
 if [ -n "$WRONG_ARCH_BINARY" ]; then
   if [ -f "$WRONG_ARCH_BINARY" ]; then
-    file "$WRONG_ARCH_BINARY" > "$OUT/wrong-arch-file.txt" 2>&1
+    file -b "$WRONG_ARCH_BINARY" > "$OUT/wrong-arch-file.txt" 2>&1
     WRONG_FILE_OUT="$(cat "$OUT/wrong-arch-file.txt")"
     echo "$WRONG_FILE_OUT"
-    # Reject if file identifies a different arch than host
-    if echo "$WRONG_FILE_OUT" | grep -qiE "arm64|aarch64|x86_64|x86|i386|ppc|riscv"; then
-      echo "wrong-arch binary rejected (file identifies non-host arch)" >> "$OUT/wrong-arch.txt"
+    CLASS="$(classify_file "$WRONG_FILE_OUT")"
+    if [ "$CLASS" = "match" ]; then
+      echo "wrong-arch binary: matches host OS/arch (same-host control)" >> "$OUT/wrong-arch.txt"
+      echo "match" > "$OUT/wrong-arch-result.txt"
+    elif [ "$CLASS" = "mismatch" ]; then
+      echo "wrong-arch binary rejected (incompatible OS format or architecture)" >> "$OUT/wrong-arch.txt"
       echo "rejected" > "$OUT/wrong-arch-result.txt"
     else
-      echo "wrong-arch binary: file output did not identify an arch" >> "$OUT/wrong-arch.txt"
-      echo "unclear" > "$OUT/wrong-arch-result.txt"
-      record_failure "wrong-arch binary: file output unrecognized"
+      echo "wrong-arch binary: unrecognized file type" >> "$OUT/wrong-arch.txt"
+      echo "unrecognized" > "$OUT/wrong-arch-result.txt"
+      record_failure "wrong-arch binary: unrecognized file type"
     fi
   else
     echo "wrong-arch binary not found: $WRONG_ARCH_BINARY" >> "$OUT/wrong-arch.txt"
@@ -109,7 +133,7 @@ else
   echo "wasm tools missing" > "$OUT/wasm-result.txt"
 fi
 
-# --- final summary ---
+# --- final summary (after probes) ---
 {
   echo "=== E6 probe summary ==="
   echo "host: $HOST_OS $HOST_ARCH"

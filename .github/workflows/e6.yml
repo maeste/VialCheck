@@ -79,6 +79,7 @@ jobs:
           echo "lean binary: $BIN" | tee "$EV/lean_setup.txt"
 
       - name: Provision pinned runtimes
+        id: provision
         run: bash experiments/e6/ci-provision-runtimes.sh
 
       - name: Check toolchain tools
@@ -111,22 +112,46 @@ jobs:
           echo "wrong-arch blood: $BIN" | tee "$EV/wrong_arch_setup.txt"
 
       - name: Run probe
+        id: probe
         env:
           EXPECTED_ARCH: ${{ matrix.expected_arch }}
           WRONG_ARCH_BINARY: ${{ runner.temp }}/vialcheck-e6/blood-wrong/blood
+        shell: bash
         run: |
-          set -uo pipefail
-          EV="${{ runner.temp }}/vialcheck-e6/evidence"
-          OUT="$EV/probe-output.txt"
-          export WRONG_ARCH_BINARY="$WRONG_ARCH_BINARY"
-          echo "WRONG_ARCH_BINARY=$WRONG_ARCH_BINARY" | tee "$EV/wrong_arch_env.txt"
-          (cd "$GITHUB_WORKSPACE" && bash experiments/e6/probe.sh "$EV/probe") > "$OUT" 2>&1
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$EV"
+          set +e
+          bash experiments/e6/probe.sh "$EV/probe" > "$EV/probe-output.txt" 2>&1
           rc=$?
-          echo "probe exit code: $rc" | tee -a "$EV/probe.txt"
-          cat "$OUT" | tee -a "$EV/probe.txt"
+          set -e
+          printf 'probe exit code: %s\n' "$rc" >> "$EV/probe-output.txt"
+          cat "$EV/probe-output.txt"
+          exit $rc
+
+      - name: Retry native link with Apple clang
+        if: always() && runner.os == 'macOS' && steps.probe.outcome == 'failure'
+        env:
+          EXPECTED_ARCH: ${{ matrix.expected_arch }}
+          WRONG_ARCH_BINARY: ${{ runner.temp }}/vialcheck-e6/blood-wrong/blood
+        shell: bash {0}
+        run: |
+          set -o pipefail
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$EV"
+          BLOOD_DIRECT_LD=0 BLOOD_CC="$(xcrun --find clang)" bash experiments/e6/probe.sh "$EV/probe-apple-clang" > "$EV/probe-apple-clang.log" 2>&1
+          rc=$?
+          {
+            echo "clang: $(xcrun --find clang)"
+            echo "clang version: $("$(xcrun --find clang)" --version 2>&1 | head -n 1)"
+            echo "xcode: $(xcodebuild -version 2>&1)"
+            echo "sdk: $(xcrun --show-sdk-path 2>&1)"
+            echo "probe exit: $rc"
+          } >> "$EV/probe-apple-clang.log"
+          cat "$EV/probe-apple-clang.log"
           exit $rc
 
       - name: Compare Wasmtime and Endive
+        if: always() && steps.provision.outcome == 'success'
         run: |
           set -euo pipefail
           if ! command -v sha256sum >/dev/null 2>&1; then
