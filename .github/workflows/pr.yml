@@ -2,6 +2,8 @@ name: PR
 
 on:
   pull_request:
+  push:
+    branches: [ci/issue-8-native-pr-checks-r4]
 
 permissions:
   contents: read
