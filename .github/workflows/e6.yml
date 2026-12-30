@@ -23,109 +23,108 @@ jobs:
             blood_asset: blood-0.0.26-macos-arm64.tar.gz
             blood_wrong_asset: blood-0.0.26-linux-x86_64.tar.gz
             lean_asset: lean-4.36.0-darwin_aarch64.tar.zst
-            lean_wrong_asset: lean-4.36.0-linux.tar.zst
           - os: ubuntu-24.04
             expected_arch: x86_64
             blood_asset: blood-0.0.26-linux-x86_64.tar.gz
             blood_wrong_asset: blood-0.0.26-macos-arm64.tar.gz
             lean_asset: lean-4.36.0-linux.tar.zst
-            lean_wrong_asset: lean-4.36.0-darwin_aarch64.tar.zst
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Record host architecture
+      - name: Assert architecture
         run: |
           set -euo pipefail
           arch="$(uname -m)"
           echo "uname -m: $arch"
-          echo "expected: ${{ matrix.expected_arch }}"
           if [ "$arch" != "${{ matrix.expected_arch }}" ]; then
-            echo "::error::uname -m '$arch' != expected '${{ matrix.expected_arch }}'"
+            echo "::error::expected ${{ matrix.expected_arch }}, got $arch"
             exit 1
           fi
 
-      - name: Prepare evidence directory
+      - name: Install Blood v0.0.26
+        env:
+          ASSET: ${{ matrix.blood_asset }}
         run: |
           set -euo pipefail
-          mkdir -p "${{ runner.temp }}/vialcheck-e6/evidence"
-          echo "evidence dir: ${{ runner.temp }}/vialcheck-e6/evidence"
-
-      - name: Download and verify Blood v0.0.26
-        run: |
-          set -euo pipefail
-          EV="${{ runner.temp }}/vialcheck-e6/evidence"
-          DEST="${{ runner.temp }}/vialcheck-e6/blood"
-          mkdir -p "$DEST"
-          cd "$DEST"
-          curl -fSL -o "${{ matrix.blood_asset }}" "https://github.com/anomalyco/blood/releases/download/v0.0.26/${{ matrix.blood_asset }}"
-          curl -fSL -o SHA256SUMS.txt "https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt"
-          grep "${{ matrix.blood_asset }}" SHA256SUMS.txt | shasum -a 256 -c -
-          tar -xzf "${{ matrix.blood_asset }}"
-          BIN="$(find "$DEST" -type f -name blood -print -quit)"
-          if [ -z "$BIN" ]; then echo "::error::blood binary not found after extract"; exit 1; fi
-          echo "blood binary: $BIN" | tee "$EV/blood.txt"
-          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
-
-      - name: Download and verify opposite-arch Blood control
-        run: |
-          set -euo pipefail
-          EV="${{ runner.temp }}/vialcheck-e6/evidence"
-          DEST="${{ runner.temp }}/vialcheck-e6/blood-wrong"
-          mkdir -p "$DEST"
-          cd "$DEST"
-          curl -fSL -o "${{ matrix.blood_wrong_asset }}" "https://github.com/anomalyco/blood/releases/download/v0.0.26/${{ matrix.blood_wrong_asset }}"
-          curl -fSL -o SHA256SUMS.txt "https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt"
-          grep "${{ matrix.blood_wrong_asset }}" SHA256SUMS.txt | shasum -a 256 -c -
-          tar -xzf "${{ matrix.blood_wrong_asset }}"
-          BIN="$(find "$DEST" -type f -name blood -print -quit)"
-          if [ -z "$BIN" ]; then echo "::error::wrong-arch blood binary not found"; exit 1; fi
-          echo "$BIN" > "$EV/wrong_arch_binary.txt"
-          echo "wrong-arch binary: $BIN" | tee -a "$EV/blood.txt"
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$EV" "$RUNNER_TEMP/vialcheck-e6/blood"
+          cd "$RUNNER_TEMP/vialcheck-e6/blood"
+          curl -fsSL -o "$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$ASSET"
+          curl -fsSL -o SHA256SUMS.txt "https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt"
+          grep " $ASSET\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$ASSET"
+          BIN="$(find . -type f -name blood | head -1)"
+          if [ -z "$BIN" ]; then echo "blood binary not found"; exit 1; fi
+          BIN_DIR="$(cd "$(dirname "$BIN")" && pwd)"
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+          echo "blood binary: $BIN_DIR/$(basename "$BIN")" | tee "$EV/blood-install.txt"
 
       - name: Install Lean v4.36.0
+        env:
+          ASSET: ${{ matrix.lean_asset }}
         run: |
           set -euo pipefail
-          EV="${{ runner.temp }}/vialcheck-e6/evidence"
-          DEST="${{ runner.temp }}/vialcheck-e6/lean"
-          mkdir -p "$DEST"
-          cd "$DEST"
-          curl -fSL -o "${{ matrix.lean_asset }}" "https://github.com/leanprover/lean4/releases/download/v4.36.0/${{ matrix.lean_asset }}"
-          tar --zstd -xf "${{ matrix.lean_asset }}" 2>/dev/null || tar -xf "${{ matrix.lean_asset }}"
-          BIN="$(find "$DEST" -type f -name lean -print -quit)"
-          if [ -z "$BIN" ]; then echo "::error::lean binary not found after extract"; exit 1; fi
-          echo "lean binary: $BIN" | tee "$EV/lean.txt"
-          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$RUNNER_TEMP/vialcheck-e6/lean"
+          cd "$RUNNER_TEMP/vialcheck-e6/lean"
+          curl -fsSL -o "$ASSET" "https://github.com/leanprover/lean4/releases/download/v4.36.0/$ASSET"
+          tar --zstd -xf "$ASSET" 2>/dev/null || tar -xf "$ASSET"
+          BIN="$(find . -type f -name lean | head -1)"
+          if [ -z "$BIN" ]; then echo "lean binary not found"; exit 1; fi
+          BIN_DIR="$(cd "$(dirname "$BIN")" && pwd)"
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+          echo "lean binary: $BIN_DIR/$(basename "$BIN")" | tee "$EV/lean-install.txt"
 
-      - name: Check toolchain availability
+      - name: Download wrong-architecture Blood control
+        env:
+          ASSET: ${{ matrix.blood_wrong_asset }}
+        run: |
+          set -euo pipefail
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$RUNNER_TEMP/vialcheck-e6/blood-wrong"
+          cd "$RUNNER_TEMP/vialcheck-e6/blood-wrong"
+          curl -fsSL -o "$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$ASSET"
+          tar -xzf "$ASSET"
+          BIN="$(find . -type f -name blood | head -1)"
+          if [ -z "$BIN" ]; then echo "wrong-arch blood binary not found"; exit 1; fi
+          echo "$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")" > "$EV/wrong_arch_path.txt"
+          cat "$EV/wrong_arch_path.txt"
+
+      - name: Check tools
         run: |
           set -uo pipefail
-          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$EV"
           {
-            echo "=== toolchain check ==="
-            for tool in llvm wasmtime java; do
-              if command -v "$tool" >/dev/null 2>&1; then
-                echo "$tool: available ($(command -v "$tool"))"
+            echo "== tool availability =="
+            for t in llvm-config wasmtime java javac; do
+              if command -v "$t" >/dev/null 2>&1; then
+                echo "$t: $(command -v "$t")"
+                "$t" --version 2>&1 | head -1 || true
               else
-                echo "$tool: UNAVAILABLE - not found on PATH"
+                echo "$t: UNAVAILABLE (not on PATH)"
               fi
             done
-          } | tee "$EV/toolchain.txt"
+          } | tee "$EV/tools.txt"
 
       - name: Run probe
         env:
+          EXPECTED_ARCH: ${{ matrix.expected_arch }}
           WRONG_ARCH_BINARY: ${{ runner.temp }}/vialcheck-e6/blood-wrong/blood
         run: |
           set -uo pipefail
-          EV="${{ runner.temp }}/vialcheck-e6/evidence"
-          WRONG="$(cat "$EV/wrong_arch_binary.txt")"
+          EV="$RUNNER_TEMP/vialcheck-e6/evidence"
+          mkdir -p "$EV"
+          WRONG="$(cat "$EV/wrong_arch_path.txt")"
           export WRONG_ARCH_BINARY="$WRONG"
           echo "WRONG_ARCH_BINARY=$WRONG_ARCH_BINARY" | tee "$EV/wrong_arch_env.txt"
-          OUT="${{ runner.temp }}/vialcheck-e6/probe-output.txt"
-          (cd "$GITHUB_WORKSPACE" && bash experiments/e6/probe.sh) > "$OUT" 2>&1
+          OUT="$EV/probe-output.txt"
+          (cd "$GITHUB_WORKSPACE" && bash experiments/e6/probe.sh "$EV/probe") > "$OUT" 2>&1
           rc=$?
           echo "probe exit code: $rc" | tee -a "$EV/probe.txt"
           cat "$OUT" | tee -a "$EV/probe.txt"
