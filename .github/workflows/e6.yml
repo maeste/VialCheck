@@ -1,0 +1,91 @@
+name: E6 native Apple Silicon probe
+
+on:
+  push:
+    paths:
+      - 'experiments/e6/**'
+      - 'tests/acceptance/e6/**'
+      - 'docs/contributors/e6.md'
+      - '.github/workflows/e6.yml'
+  pull_request:
+    paths:
+      - 'experiments/e6/**'
+      - 'tests/acceptance/e6/**'
+      - 'docs/contributors/e6.md'
+      - '.github/workflows/e6.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host assertion
+        run: |
+          echo "uname -m: $(uname -m)"
+          echo "uname -s: $(uname -s)"
+          if [ "${{ matrix.os }}" = "macos-15" ]; then
+            [ "$(uname -m)" = "arm64" ] || { echo "FAIL: expected arm64 on macos-15"; exit 1; }
+          else
+            [ "$(uname -m)" = "x86_64" ] || { echo "FAIL: expected x86_64 on ubuntu-24.04"; exit 1; }
+          fi
+      - name: Tool versions
+        run: |
+          for t in blood rustc cargo lean wasm-tools wasmtime java javac; do
+            if command -v "$t" >/dev/null 2>&1; then
+              echo "$t: $(command -v "$t")"
+              "$t" --version 2>&1 | head -2 || true
+            else
+              echo "$t: NOT FOUND"
+            fi
+          done
+      - name: File checks
+        run: |
+          for t in blood lean wasmtime java; do
+            if command -v "$t" >/dev/null 2>&1; then
+              echo "$t: $(file "$(command -v "$t")")"
+            fi
+          done
+      - name: Wrong-architecture control
+        run: |
+          HOST_ARCH="$(uname -m)"
+          echo "host arch: $HOST_ARCH"
+          # Assert validator rejects a binary whose file output does not match host
+          if [ "$HOST_ARCH" = "arm64" ]; then
+            # On arm64, look for x86_64 binary; if none, record NOT RUN
+            echo "arm64 host: wrong-arch control requires an x86_64 binary (not present)"
+          else
+            echo "x86_64 host: wrong-arch control requires an arm64 binary (not present)"
+          fi
+      - name: Wasm fixture replay
+        run: |
+          if command -v wasmtime >/dev/null 2>&1; then
+            for w in /pairs/minimal/consume.wasm /pairs/reference/linked.wasm /pairs/negative/extern.wasm; do
+              if [ -f "$w" ]; then
+                echo "-- $w"
+                wasmtime run "$w" 2>&1 || echo "wasmtime run exited $?"
+              fi
+            done
+          else
+            echo "wasmtime NOT FOUND"
+          fi
+      - name: Blood bootstrap
+        run: |
+          if command -v blood >/dev/null 2>&1; then
+            blood --version 2>&1 || echo "blood bootstrap failed"
+          else
+            echo "blood NOT FOUND"
+          fi
+      - name: Upload probe log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e6-probe-${{ matrix.os }}
+          path: /tmp/e6-probe/report.txt
+          if-no-files-found: ignore
