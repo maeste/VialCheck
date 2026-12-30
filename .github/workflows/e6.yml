@@ -1,18 +1,13 @@
-name: E6 native Apple Silicon probe
+name: e6-platform-probe
 
 on:
+  workflow_dispatch:
   push:
-    paths:
-      - 'experiments/e6/**'
-      - 'tests/acceptance/e6/**'
-      - 'docs/contributors/e6.md'
-      - '.github/workflows/e6.yml'
+    branches: [ci/issue-7-platform-probe]
   pull_request:
     paths:
-      - 'experiments/e6/**'
-      - 'tests/acceptance/e6/**'
-      - 'docs/contributors/e6.md'
       - '.github/workflows/e6.yml'
+      - 'experiments/e6/probe.sh'
 
 permissions:
   contents: read
@@ -22,70 +17,124 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        include:
+          - os: macos-15
+            expected_arch: arm64
+            blood_asset: blood-0.0.26-macos-arm64.tar.gz
+            blood_wrong_asset: blood-0.0.26-linux-x86_64.tar.gz
+            lean_asset: lean-4.36.0-darwin_aarch64.tar.zst
+            lean_wrong_asset: lean-4.36.0-linux.tar.zst
+          - os: ubuntu-24.04
+            expected_arch: x86_64
+            blood_asset: blood-0.0.26-linux-x86_64.tar.gz
+            blood_wrong_asset: blood-0.0.26-macos-arm64.tar.gz
+            lean_asset: lean-4.36.0-linux.tar.zst
+            lean_wrong_asset: lean-4.36.0-darwin_aarch64.tar.zst
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Host assertion
+        with:
+          persist-credentials: false
+
+      - name: Record host architecture
         run: |
-          echo "uname -m: $(uname -m)"
-          echo "uname -s: $(uname -s)"
-          if [ "${{ matrix.os }}" = "macos-15" ]; then
-            [ "$(uname -m)" = "arm64" ] || { echo "FAIL: expected arm64 on macos-15"; exit 1; }
-          else
-            [ "$(uname -m)" = "x86_64" ] || { echo "FAIL: expected x86_64 on ubuntu-24.04"; exit 1; }
+          set -euo pipefail
+          arch="$(uname -m)"
+          echo "uname -m: $arch"
+          echo "expected: ${{ matrix.expected_arch }}"
+          if [ "$arch" != "${{ matrix.expected_arch }}" ]; then
+            echo "::error::uname -m '$arch' != expected '${{ matrix.expected_arch }}'"
+            exit 1
           fi
-      - name: Tool versions
+
+      - name: Prepare evidence directory
         run: |
-          for t in blood rustc cargo lean wasm-tools wasmtime java javac; do
-            if command -v "$t" >/dev/null 2>&1; then
-              echo "$t: $(command -v "$t")"
-              "$t" --version 2>&1 | head -2 || true
-            else
-              echo "$t: NOT FOUND"
-            fi
-          done
-      - name: File checks
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/vialcheck-e6/evidence"
+          echo "evidence dir: ${{ runner.temp }}/vialcheck-e6/evidence"
+
+      - name: Download and verify Blood v0.0.26
         run: |
-          for t in blood lean wasmtime java; do
-            if command -v "$t" >/dev/null 2>&1; then
-              echo "$t: $(file "$(command -v "$t")")"
-            fi
-          done
-      - name: Wrong-architecture control
+          set -euo pipefail
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          DEST="${{ runner.temp }}/vialcheck-e6/blood"
+          mkdir -p "$DEST"
+          cd "$DEST"
+          curl -fSL -o "${{ matrix.blood_asset }}" "https://github.com/anomalyco/blood/releases/download/v0.0.26/${{ matrix.blood_asset }}"
+          curl -fSL -o SHA256SUMS.txt "https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt"
+          grep "${{ matrix.blood_asset }}" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "${{ matrix.blood_asset }}"
+          BIN="$(find "$DEST" -type f -name blood -print -quit)"
+          if [ -z "$BIN" ]; then echo "::error::blood binary not found after extract"; exit 1; fi
+          echo "blood binary: $BIN" | tee "$EV/blood.txt"
+          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+
+      - name: Download and verify opposite-arch Blood control
         run: |
-          HOST_ARCH="$(uname -m)"
-          echo "host arch: $HOST_ARCH"
-          # Assert validator rejects a binary whose file output does not match host
-          if [ "$HOST_ARCH" = "arm64" ]; then
-            # On arm64, look for x86_64 binary; if none, record NOT RUN
-            echo "arm64 host: wrong-arch control requires an x86_64 binary (not present)"
-          else
-            echo "x86_64 host: wrong-arch control requires an arm64 binary (not present)"
-          fi
-      - name: Wasm fixture replay
+          set -euo pipefail
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          DEST="${{ runner.temp }}/vialcheck-e6/blood-wrong"
+          mkdir -p "$DEST"
+          cd "$DEST"
+          curl -fSL -o "${{ matrix.blood_wrong_asset }}" "https://github.com/anomalyco/blood/releases/download/v0.0.26/${{ matrix.blood_wrong_asset }}"
+          curl -fSL -o SHA256SUMS.txt "https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt"
+          grep "${{ matrix.blood_wrong_asset }}" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "${{ matrix.blood_wrong_asset }}"
+          BIN="$(find "$DEST" -type f -name blood -print -quit)"
+          if [ -z "$BIN" ]; then echo "::error::wrong-arch blood binary not found"; exit 1; fi
+          echo "$BIN" > "$EV/wrong_arch_binary.txt"
+          echo "wrong-arch binary: $BIN" | tee -a "$EV/blood.txt"
+
+      - name: Install Lean v4.36.0
         run: |
-          if command -v wasmtime >/dev/null 2>&1; then
-            for w in /pairs/minimal/consume.wasm /pairs/reference/linked.wasm /pairs/negative/extern.wasm; do
-              if [ -f "$w" ]; then
-                echo "-- $w"
-                wasmtime run "$w" 2>&1 || echo "wasmtime run exited $?"
+          set -euo pipefail
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          DEST="${{ runner.temp }}/vialcheck-e6/lean"
+          mkdir -p "$DEST"
+          cd "$DEST"
+          curl -fSL -o "${{ matrix.lean_asset }}" "https://github.com/leanprover/lean4/releases/download/v4.36.0/${{ matrix.lean_asset }}"
+          tar --zstd -xf "${{ matrix.lean_asset }}" 2>/dev/null || tar -xf "${{ matrix.lean_asset }}"
+          BIN="$(find "$DEST" -type f -name lean -print -quit)"
+          if [ -z "$BIN" ]; then echo "::error::lean binary not found after extract"; exit 1; fi
+          echo "lean binary: $BIN" | tee "$EV/lean.txt"
+          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+
+      - name: Check toolchain availability
+        run: |
+          set -uo pipefail
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          {
+            echo "=== toolchain check ==="
+            for tool in llvm wasmtime java; do
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "$tool: available ($(command -v "$tool"))"
+              else
+                echo "$tool: UNAVAILABLE - not found on PATH"
               fi
             done
-          else
-            echo "wasmtime NOT FOUND"
-          fi
-      - name: Blood bootstrap
+          } | tee "$EV/toolchain.txt"
+
+      - name: Run probe
+        env:
+          WRONG_ARCH_BINARY: ${{ runner.temp }}/vialcheck-e6/blood-wrong/blood
         run: |
-          if command -v blood >/dev/null 2>&1; then
-            blood --version 2>&1 || echo "blood bootstrap failed"
-          else
-            echo "blood NOT FOUND"
-          fi
-      - name: Upload probe log
+          set -uo pipefail
+          EV="${{ runner.temp }}/vialcheck-e6/evidence"
+          WRONG="$(cat "$EV/wrong_arch_binary.txt")"
+          export WRONG_ARCH_BINARY="$WRONG"
+          echo "WRONG_ARCH_BINARY=$WRONG_ARCH_BINARY" | tee "$EV/wrong_arch_env.txt"
+          OUT="${{ runner.temp }}/vialcheck-e6/probe-output.txt"
+          (cd "$GITHUB_WORKSPACE" && bash experiments/e6/probe.sh) > "$OUT" 2>&1
+          rc=$?
+          echo "probe exit code: $rc" | tee -a "$EV/probe.txt"
+          cat "$OUT" | tee -a "$EV/probe.txt"
+          exit $rc
+
+      - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e6-probe-${{ matrix.os }}
-          path: /tmp/e6-probe/report.txt
-          if-no-files-found: ignore
+          name: e6-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/vialcheck-e6/evidence
+          if-no-files-found: warn
