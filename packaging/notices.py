@@ -62,10 +62,15 @@ EXTERNALS = [
      "obtain": "https://leanprover-community.github.io/getstarted.html"},
     {"name": "clang/LLD and the GCC development runtime",
      "obtain": "https://releases.llvm.org or the distribution compiler packages"},
+    {"name": "wasmtime (WASM execution for differential replay)",
+     "obtain": "https://wasmtime.dev"},
+    {"name": "endive JARs (explicitly optional third replay engine)",
+     "obtain": "provided by the replay qualification environment; license per the Endive distribution"},
 ]
 
-REQUIRED_NOTICE_PATTERNS = ["toml", "blood", "wasm-tools", "lean"]
-REQUIRED_FILES = ["bin/vialcheck", "THIRD-PARTY-NOTICES.md", "LICENSE",
+REQUIRED_NOTICE_PATTERNS = ["toml", "blood", "wasm-tools", "lean", "wasmtime", "endive"]
+REQUIRED_FILES = ["bin/vialcheck", "THIRD-PARTY-NOTICES.md", "LICENSE", "VERSION",
+                  "share/doc/INSTALL.md",
                   "inventory/manifest.json", "inventory/SHA256SUMS",
                   "share/vialcheck/examples/empty.wasm"]
 
@@ -144,9 +149,9 @@ def audit(pkg):
             problems.append(f"missing required file: {required}")
     notice = pkg / "THIRD-PARTY-NOTICES.md"
     if notice.is_file():
-        text = notice.read_text(encoding="utf-8")
+        text = notice.read_text(encoding="utf-8").lower()
         for pattern in REQUIRED_NOTICE_PATTERNS:
-            if pattern not in text:
+            if pattern.lower() not in text:
                 problems.append(f"missing required notice component: {pattern}")
     sums_path = pkg / "inventory/SHA256SUMS"
     if not sums_path.is_file():

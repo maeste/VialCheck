@@ -105,6 +105,26 @@ if python3 "$root/packaging/notices.py" audit \
 fi
 grep -q 'unlisted' "$output/audit-unlisted.log"
 
+# --- required files: VERSION and the install guide block their removal -----
+mkdir -p "$work/missing-version" "$work/missing-install"
+tar -xzf "$archive" -C "$work/missing-version"
+rm "$work/missing-version/vialcheck-$version-$platform/VERSION"
+if python3 "$root/packaging/notices.py" audit \
+    "$work/missing-version/vialcheck-$version-$platform" > "$output/audit-version.log" 2>&1; then
+    echo "the audit accepted a missing VERSION file" >&2
+    exit 1
+fi
+grep -q 'VERSION' "$output/audit-version.log"
+
+tar -xzf "$archive" -C "$work/missing-install"
+rm "$work/missing-install/vialcheck-$version-$platform/share/doc/INSTALL.md"
+if python3 "$root/packaging/notices.py" audit \
+    "$work/missing-install/vialcheck-$version-$platform" > "$output/audit-install.log" 2>&1; then
+    echo "the audit accepted a missing install guide" >&2
+    exit 1
+fi
+grep -q 'INSTALL.md' "$output/audit-install.log"
+
 # --- SBOM, checksums, license inventory and dependency guide (2.6-15) -------
 python3 - "$pkgdir" "$platform" <<'PYTHON'
 import hashlib
@@ -123,9 +143,13 @@ assert "toml" in "".join(c["name"] for c in manifest["components"]), components
 for required in ("runtime",):
     assert required in manifest, manifest
 externals = manifest["externals"]
-for name in ("blood", "wasm-tools", "lean", "clang"):
-    assert any(name in e["name"] for e in externals), externals
-    assert all(e.get("obtain") for e in externals), externals
+for name in ("blood", "wasm-tools", "lean", "clang", "wasmtime", "endive"):
+    matches = [e for e in externals if name in e["name"].lower()]
+    assert matches, f"external {name} missing from the inventory"
+    assert all(e.get("obtain") for e in matches), externals
+assert any("explicitly optional" in e["name"] or "explicitly optional" in e.get("obtain", "")
+           for e in externals if "endive" in e["name"].lower()), \
+    "endive must be recorded as explicitly optional"
 import platform as host_platform
 assert manifest["runtime"]["host_platform"] == (
     f"{host_platform.system()}-{host_platform.machine()}")
