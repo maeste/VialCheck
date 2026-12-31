@@ -37,6 +37,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 source, journey = map(Path, sys.argv[1:])
+source = source.resolve()
 pages = [
     "README.md",
     "docs/getting-started/README.md",
