@@ -1,0 +1,75 @@
+name: README onboarding preflight
+on:
+  push:
+    branches: [ci/qualify-issue-56-onboarding-xcode27-path-fix]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            host: Darwin-arm64
+            blood_asset: blood-0.0.26-macos-arm64.tar.gz
+            wasm_asset: wasm-tools-1.251.0-aarch64-macos.tar.gz
+            wasm_sha: ed0fdbdaa80a5c7ef434ac583e1d8df0b8e45d718b08edf28ec27a74e4029897
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      NATIVE_SHA: 65441a974e74fc8af841f43b429b57f9654bbac4
+      EXPECTED_HOST: ${{ matrix.host }}
+      BLOOD_ASSET: ${{ matrix.blood_asset }}
+      WASM_ASSET: ${{ matrix.wasm_asset }}
+      WASM_SHA: ${{ matrix.wasm_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check host and exact source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$NATIVE_SHA"
+          test "$(git rev-parse HEAD)" = "$NATIVE_SHA"
+          test "$(uname -s)-$(uname -m)" = "$EXPECTED_HOST"
+          git show -s --format='%H %T %s' HEAD
+          uname -srm
+      - name: Obtain checksum-verified prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-tools/blood" "$RUNNER_TEMP/native-tools/wasm"
+          cd "$RUNNER_TEMP/native-tools/blood"
+          curl -fsSLo "$BLOOD_ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$BLOOD_ASSET"
+          curl -fsSLo SHA256SUMS.txt https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt
+          grep -F "$BLOOD_ASSET" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$BLOOD_ASSET"
+          blood_bin=$(find . -type f -name blood -print | sed -n '1p')
+          test -n "$blood_bin"
+          blood_dir=$(cd "$(dirname "$blood_bin")" && pwd)
+          test -d "$blood_dir/std-store"
+          printf '%s\n' "$blood_dir" >> "$GITHUB_PATH"
+          printf 'BLOOD_STD_STORE=%s/std-store\n' "$blood_dir" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/native-tools/wasm"
+          curl -fsSLo "$WASM_ASSET" "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.251.0/$WASM_ASSET"
+          printf '%s  %s\n' "$WASM_SHA" "$WASM_ASSET" | shasum -a 256 -c -
+          tar -xzf "$WASM_ASSET"
+          wasm_bin=$(find . -type f -name wasm-tools -print | sed -n '1p')
+          test -n "$wasm_bin"
+          wasm_dir=$(cd "$(dirname "$wasm_bin")" && pwd)
+          printf '%s\n' "$wasm_dir" >> "$GITHUB_PATH"
+      - name: Rehearse the README on Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NATIVE_SHA"
+          out="$RUNNER_TEMP/onboarding"
+          if ! bash tests/acceptance/onboarding/verify.sh "$out"; then
+            for log in "$out"/*.log; do test ! -f "$log" || tail -35 "$log"; done
+            exit 1
+          fi
+          cat "$out/environment.txt" "$out/readme.log" "$out/missing-validator.json" "$out/restored-validator.json" "$out/links.txt"
+          git diff --exit-code HEAD
