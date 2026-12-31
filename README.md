@@ -8,7 +8,7 @@ Blood's intermediate representation (BIR) retains typed operations and effects. 
 
 ## What you can run today
 
-The quickstart validates WASM structure. The Blood capture procedure emits BIR and WASM from one compilation per profile. It compares their results on the public budget fixture using the BIR evaluator and Wasmtime. This is behavioral evidence for that fixture. Cross-engine replay with Wasmtime and Endive and proof work are in progress. Native Apple Silicon capture qualification is pending.
+The quickstart validates WASM structure. The Blood capture procedure emits BIR and WASM from one compilation per profile and compares their results on the public budget fixture using the BIR evaluator and Wasmtime. Lean proof receipts and specification approvals are tracked separately from these observations. Native Apple Silicon capture qualification is pending.
 
 The Rust feasibility study examined MIR capture and Lean proof obligations through Anneal. The Anneal replay stopped before Lean elaboration. The full Rust/MIR frontend is planned for Phase 4.
 
@@ -34,17 +34,18 @@ export BLOOD_STD_STORE="/path/to/blood-release/std-store"
 ```sh
 git clone https://github.com/RisorseArtificiali/VialCheck.git vialcheck
 cd vialcheck
-make setup
-make build
-make install            # installs to /usr/local/bin by default
 ```
 
-Unprivileged install (no root):
+Install into your home directory. The install step builds the CLI.
 
+<!-- onboarding:install -->
 ```sh
+make setup
 make install PREFIX="$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+If you already maintain a system installation, `make install` defaults to `/usr/local/bin`.
 
 ## Use
 
@@ -60,11 +61,36 @@ Output is a single JSON envelope on stdout:
 - `ok: false`, `verdict: "validator_unavailable"` — wasm-tools missing or failed to run (exit 2)
 - `ok: false`, `verdict: "usage_error"` — wrong arguments (exit 2)
 
-## Example
+## Run the example and replay a correction
 
+From the repository root, validate the supplied empty WASM module. Expect `valid` and exit 0.
+
+<!-- onboarding:example -->
 ```sh
 vialcheck validate wasm tests/acceptance/foundation/empty.wasm
 ```
+
+Copy the supplied truncated module to a scratch directory. The first run should report `invalid` and exit 1. Replace the broken copy with the valid module and rerun the same command. Expect `valid` and exit 0.
+
+<!-- onboarding:replay -->
+```sh
+example_dir=$(mktemp -d)
+cp tests/acceptance/foundation/truncated.wasm "$example_dir/replay.wasm"
+status=0
+vialcheck validate wasm "$example_dir/replay.wasm" || status=$?
+test "$status" -eq 1
+cp tests/acceptance/foundation/empty.wasm "$example_dir/replay.wasm"
+vialcheck validate wasm "$example_dir/replay.wasm"
+```
+
+If `make setup` reports `wasm-tools not found in PATH` or validation reports `validator_unavailable`, extract the pinned wasm-tools release for your platform and add the directory containing the executable to `PATH`. Check with `command -v wasm-tools` and `wasm-tools --version`, then rerun the same validation command. For `unusable_input`, check that the path points to a regular file.
+
+## Guides
+
+- [Getting started](docs/getting-started/README.md)
+- [User guide](docs/user-guide/README.md)
+- [Contributor guide](docs/contributors/README.md)
+- [Agent guide](docs/agents/README.md)
 
 ## Development
 
