@@ -20,6 +20,23 @@ bash packaging/native/build.sh VERSION PLATFORM OUT_DIR
   binary is packaged with `share/doc/DARWIN-PROVENANCE.txt` recording that
   native macOS installation is not yet qualified.
 
+The acceptance verifier selects and asserts the actual host platform — it
+verifies `linux-x86_64` on an x86_64 Linux host and `darwin-arm64` on an
+Apple Silicon macOS host, asserting the manifest platform and the binary
+format (ELF versus Mach-O) in both cases. The macOS run needs the two
+environment prerequisites above plus `VIALCHECK_DARWIN_WASMTOOLS`, a macOS
+arm64 `wasm-tools` binary for the README example:
+
+```sh
+VIALCHECK_DARWIN_BIN=/path/to/vialcheck-darwin-arm64 \
+VIALCHECK_DARWIN_WASMTOOLS=/path/to/wasm-tools-darwin-arm64 \
+    bash tests/acceptance/native/verify.sh OUT
+```
+
+On macOS the inventory inspects the Mach-O linked libraries with the native
+`otool -L`; on Linux it uses `ldd`. The checksum, unlisted-file,
+missing-notice and clean-install checks run in both paths.
+
 The archive `vialcheck-VERSION-PLATFORM.tar.gz` and its `.sha256` checksum
 land in `OUT_DIR`. The package contains `bin/vialcheck`, the README example
 fixture (`share/vialcheck/examples/empty.wasm`), `LICENSE`,
@@ -67,10 +84,11 @@ audit to block each one with its own diagnostic.
 
 ## Limits
 
-- Verified on Linux x86_64. macOS arm64: the packaging path is implemented
-  and the builder states the qualification blocker; installing and running
-  the package on a macOS arm64 host is not yet measured (README
-  Requirements), so no macOS success is claimed by this flow.
+- Verified on Linux x86_64 (the full acceptance ran on an x86_64 Linux
+  host). macOS arm64: the packaging and verification paths are implemented
+  and the builder and verifier state their qualification blockers; the macOS
+  run is not measured on this host and no macOS success is claimed. The
+  exact runner invocation and prerequisites are the block above.
 - The clean-host acceptance runs in a fresh environment on the build host
   (fresh extraction, empty environment, new home, checkout off the path); a
   separate-machine run is the coordinator's release step.

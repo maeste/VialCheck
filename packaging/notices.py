@@ -85,13 +85,20 @@ def package_files(pkg):
 
 
 def linked_libraries(binary):
-    if platform.system() != "Linux":
+    """Inspect the linked libraries with the native tool of the host:
+    ldd on Linux, otool -L on macOS (Mach-O)."""
+    system = platform.system()
+    if system == "Linux":
+        tool, args = "ldd", [str(binary)]
+    elif system == "Darwin":
+        tool, args = "otool", ["-L", str(binary)]
+    else:
         return ["linked-library inspection is recorded on the qualifying host"]
     try:
-        out = subprocess.run(["ldd", str(binary)], capture_output=True,
+        out = subprocess.run([tool] + args, capture_output=True,
                              text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
-        return ["ldd unavailable on this host"]
+        return [f"{tool} unavailable on this host"]
     return [line.strip() for line in out.stdout.splitlines() if line.strip()]
 
 
