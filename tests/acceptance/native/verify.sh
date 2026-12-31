@@ -63,16 +63,16 @@ test -x "$installed/bin/vialcheck"
 # prerequisites a host obtains per the packaged INSTALL.md guide (the
 # checkout itself is not on the path). The example needs wasm-tools per the
 # README requirements.
+mkdir -p "$work/home"
 if [ "$platform" = "darwin-arm64" ]; then
+    lipo -verify_arch arm64 "$installed/bin/vialcheck"
     wasmtools_dir=$(dirname -- "$VIALCHECK_DARWIN_WASMTOOLS")
-    env -i PATH="$installed/bin:$wasmtools_dir:/usr/bin:/bin" HOME="$work/home" \
-        sh -c "vialcheck validate wasm '$pkgdir/share/vialcheck/examples/empty.wasm'" \
-        > "$output/readme-example.log" 2>&1
 else
-    env -i PATH="$installed/bin:$PATH" HOME="$work/home" \
-        sh -c "vialcheck validate wasm '$pkgdir/share/vialcheck/examples/empty.wasm'" \
-        > "$output/readme-example.log" 2>&1
+    wasmtools_dir=$(dirname -- "$(command -v wasm-tools)")
 fi
+env -i PATH="$installed/bin:$wasmtools_dir:/usr/bin:/bin" HOME="$work/home" \
+    "$installed/bin/vialcheck" validate wasm "$installed/share/vialcheck/examples/empty.wasm" \
+    > "$output/readme-example.log" 2>&1
 grep -q '"ok":true' "$output/readme-example.log"
 grep -q '"verdict":"valid"' "$output/readme-example.log"
 
@@ -135,7 +135,7 @@ assert linked.strip(), "linked-library inventory is empty"
 if platform_name == "linux-x86_64":
     assert "libc" in linked, linked
 if platform_name == "darwin-arm64":
-    assert "otool" in linked or "/usr/lib" in linked or ".dylib" in linked, linked
+    assert " (compatibility version " in linked, linked
 sums = (pkg / "inventory/SHA256SUMS").read_text(encoding="utf-8").splitlines()
 assert len(sums) >= 5
 for line in sums:

@@ -51,7 +51,7 @@ if [ "$platform" = "linux-x86_64" ]; then
     cp "$work/bin-build/vialcheck" "$pkg/bin/vialcheck"
 else
     cp "${VIALCHECK_DARWIN_BIN:?}" "$pkg/bin/vialcheck"
-    printf 'This darwin-arm64 binary was produced on a macOS arm64 host and supplied\nvia VIALCHECK_DARWIN_BIN. Native macOS arm64 installation is not yet\nqualified; see docs/reference/native.md for the qualification status.\n' \
+    printf 'This archive uses the binary supplied through VIALCHECK_DARWIN_BIN.\nSee docs/reference/native.md for the native verification status.\n' \
         > "$pkg/share/doc/DARWIN-PROVENANCE.txt"
 fi
 chmod +x "$pkg/bin/vialcheck"
@@ -80,12 +80,13 @@ The validator prints its verdict and exits zero on a valid module.
 - clang/lld and the GCC development runtime: https://releases.llvm.org or the distribution compiler packages
 - wasmtime (differential replay): https://wasmtime.dev
 
-The validate-wasm example above needs none of them; the full pipeline does.
+The validate-wasm example requires wasm-tools. The full pipeline can use
+the other tools listed above.
 EOF
 
 python3 "$root/packaging/notices.py" inventory "$pkg" --version "$version" --platform "$platform"
 python3 "$root/packaging/notices.py" audit "$pkg"
 
 tar -czf "$out_dir/$pkgname.tar.gz" -C "$work" "$pkgname"
-(cd "$out_dir" && sha256sum "$pkgname.tar.gz" > "$pkgname.tar.gz.sha256")
+(cd "$out_dir" && shasum -a 256 "$pkgname.tar.gz" > "$pkgname.tar.gz.sha256")
 echo "built $out_dir/$pkgname.tar.gz"
