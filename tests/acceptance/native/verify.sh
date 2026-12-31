@@ -65,7 +65,7 @@ test -x "$installed/bin/vialcheck"
 # README requirements.
 mkdir -p "$work/home"
 if [ "$platform" = "darwin-arm64" ]; then
-    lipo -verify_arch arm64 "$installed/bin/vialcheck"
+    lipo "$installed/bin/vialcheck" -verify_arch arm64
     wasmtools_dir=$(dirname -- "$VIALCHECK_DARWIN_WASMTOOLS")
 else
     wasmtools_dir=$(dirname -- "$(command -v wasm-tools)")
